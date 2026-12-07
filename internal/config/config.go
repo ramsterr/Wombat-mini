@@ -88,20 +88,30 @@ type Config struct {
 	MaxVerifyCalls        int                   `json:"max_verify_calls"`
 	MaxInspectCalls       int                   `json:"max_inspect_calls"`
 	MaxToolCalls          map[string]int        `json:"max_tool_calls,omitempty"`
-	ShowThinking          bool                  `json:"show_thinking"`
-	TrimReasoning         bool                  `json:"trim_reasoning,omitempty"`
-	ParallelAgents        bool                  `json:"parallel_agents"`
-	ScoutModel            string                `json:"scout_model,omitempty"`
-	FallbackModels        []string              `json:"fallback_models,omitempty"`
-	Checkpoints           bool                  `json:"checkpoints"`
-	CheckpointKeep        int                   `json:"checkpoint_keep"`
-	RequireVerification   bool                  `json:"require_verification"`
-	Writers               bool                  `json:"writers"`
-	KeepWorktrees         bool                  `json:"keep_worktrees,omitempty"`
-	Mouse                 bool                  `json:"mouse,omitempty"`
-	Theme                 string                `json:"theme,omitempty"`
-	Panel                 bool                  `json:"panel,omitempty"`
-	PaintBackground       bool                  `json:"paint_background,omitempty"`
+	// StopCheck is the exact command the visual stop gate runs once when the
+	// model stops. Empty disables the gate.
+	StopCheck string `json:"stop_check,omitempty"`
+	// StopFollowups caps automatic fixes after a failed check. Zero uses 2.
+	StopFollowups int `json:"stop_followups,omitempty"`
+	// StopTimeoutSeconds bounds one check. Zero uses 300.
+	StopTimeoutSeconds int `json:"stop_timeout_seconds,omitempty"`
+	// MaxEditCycles caps deliverable/generator mutations. Zero disables it
+	// unless a stop check is configured.
+	MaxEditCycles       int      `json:"max_edit_cycles,omitempty"`
+	ShowThinking        bool     `json:"show_thinking"`
+	TrimReasoning       bool     `json:"trim_reasoning,omitempty"`
+	ParallelAgents      bool     `json:"parallel_agents"`
+	ScoutModel          string   `json:"scout_model,omitempty"`
+	FallbackModels      []string `json:"fallback_models,omitempty"`
+	Checkpoints         bool     `json:"checkpoints"`
+	CheckpointKeep      int      `json:"checkpoint_keep"`
+	RequireVerification bool     `json:"require_verification"`
+	Writers             bool     `json:"writers"`
+	KeepWorktrees       bool     `json:"keep_worktrees,omitempty"`
+	Mouse               bool     `json:"mouse,omitempty"`
+	Theme               string   `json:"theme,omitempty"`
+	Panel               bool     `json:"panel,omitempty"`
+	PaintBackground     bool     `json:"paint_background,omitempty"`
 }
 
 type Preset struct {
@@ -221,6 +231,8 @@ func Defaults() *Config {
 		MaxVerifyCalls:       2,
 		MaxInspectCalls:      8,
 		MaxToolCalls:         map[string]int{},
+		StopFollowups:        2,
+		StopTimeoutSeconds:   300,
 		ShowThinking:         true,
 		ToolProfile:          "minimal",
 		ResearchMode:         "auto",
@@ -341,6 +353,12 @@ func Load() (*Config, error) {
 	}
 	if c.MaxToolCalls == nil {
 		c.MaxToolCalls = map[string]int{}
+	}
+	if c.StopFollowups == 0 {
+		c.StopFollowups = 2
+	}
+	if c.StopTimeoutSeconds == 0 {
+		c.StopTimeoutSeconds = 300
 	}
 	if strings.TrimSpace(c.Mode) == "" {
 		c.Mode = "create"

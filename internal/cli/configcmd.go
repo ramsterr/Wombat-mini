@@ -152,6 +152,27 @@ func cmdConfig(args []string) error {
 		case "max_inspect_calls":
 			cfg.MaxInspectCalls = n
 		}
+	case key == "stop_check":
+		cfg.StopCheck = strings.TrimSpace(val)
+	case key == "stop_followups", key == "stop_timeout_seconds":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 0 {
+			return fmt.Errorf("%s must be zero or a positive integer", key)
+		}
+		if key == "stop_followups" {
+			if n > 5 {
+				return fmt.Errorf("stop_followups must be 5 or less")
+			}
+			cfg.StopFollowups = n
+		} else {
+			cfg.StopTimeoutSeconds = n
+		}
+	case key == "max_edit_cycles":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < -1 {
+			return fmt.Errorf("max_edit_cycles must be -1 (disabled) or a positive integer")
+		}
+		cfg.MaxEditCycles = n
 	case key == "compact_model":
 		cfg.CompactModel = strings.TrimSpace(val)
 	case key == "compact_auto", key == "compact_background", key == "compact_native":

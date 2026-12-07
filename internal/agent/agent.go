@@ -96,6 +96,19 @@ type Agent struct {
 	// MaxInspectCalls caps read-only inspections of a produced artifact
 	// before the next real change. Zero is unlimited.
 	MaxInspectCalls int
+	// StopCheck is the exact command run once when the model stops. Empty
+	// disables the visual stop gate.
+	StopCheck string
+	// StopFollowups caps automatic fixes after a failed stop check. Zero
+	// uses the default of two.
+	StopFollowups int
+	// StopTimeout bounds one stop check. Zero uses five minutes.
+	StopTimeout time.Duration
+	// MaxEditCycles caps mutations of a deliverable and its generator.
+	// Zero disables the budget; a negative value also disables it.
+	MaxEditCycles int
+	// TracePath is the event log location reported on a structured failure.
+	TracePath string
 	// MaxSteps remains the per-run model step cap. Zero is unlimited.
 
 	mu    sync.Mutex
@@ -132,6 +145,20 @@ type Agent struct {
 	verificationPassed bool
 	inspectCalls       int
 	artifactActive     string
+	// stopGatePassed blocks edits and inspections after the declared check.
+	stopGatePassed bool
+	// stopGateActive prevents recursive gate entry, the local equivalent of
+	// a stop hook's active flag.
+	stopGateActive bool
+	// stopFollowupsUsed counts automatic fixes after failed checks.
+	stopFollowupsUsed int
+	// stopOutput is the last failing check output.
+	stopOutput string
+	// editCycles counts mutations of a deliverable and its generator.
+	editCycles       int
+	protectedFiles   map[string]bool
+	generatorScripts map[string]bool
+	editBudgetHit    bool
 
 	// steer queues user messages that arrive while a run is active.
 	steerMu sync.Mutex
@@ -204,6 +231,14 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 	a.verificationPassed = false
 	a.inspectCalls = 0
 	a.artifactActive = ""
+	a.stopGatePassed = false
+	a.stopGateActive = false
+	a.stopFollowupsUsed = 0
+	a.stopOutput = ""
+	a.editCycles = 0
+	a.protectedFiles = map[string]bool{}
+	a.generatorScripts = map[string]bool{}
+	a.editBudgetHit = false
 	a.budgetMu.Unlock()
 	traceStart := time.Now()
 	traceUsage := a.Usage()
@@ -223,6 +258,9 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 		}
 	}
 	if input != "" || len(attachments) > 0 {
+		if input != "" {
+			a.acceptRequirementFailure(input)
+		}
 		if err := a.Sess.Append(llm.Message{Role: "user", Content: input, Attachments: attachments}); err != nil {
 			return err
 		}
@@ -281,6 +319,9 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 		if note := strings.TrimSpace(a.ClarifyNote); note != "" {
 			system += "\n\n" + note
 		}
+	}
+	if strings.TrimSpace(a.StopCheck) != "" {
+		system += "\n\nA declared check runs once when you stop. If it fails you get the exact output tail and one fix. Fix only that failure; do not restyle the deliverable."
 	}
 	for step := 0; maxSteps <= 0 || step < maxSteps; step++ {
 		if a.TokenBudget > 0 && a.runTokens() >= a.TokenBudget {
@@ -423,16 +464,23 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 		a.emptyTurns = 0
 		if len(res.ToolCalls) == 0 {
 			if !a.Solo {
-				stop, retry, err := a.finishVisualReview(ctx)
+				_, retry, err := a.finishVisualReview(ctx)
 				if err != nil {
 					return err
-				}
-				if stop {
-					return nil
 				}
 				if retry {
 					continue
 				}
+			}
+			done, retry, err := a.finishStopGate(ctx)
+			if err != nil {
+				return err
+			}
+			if done {
+				return nil
+			}
+			if retry {
+				continue
 			}
 			return nil
 		}
@@ -481,6 +529,23 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 				a.Trace.Emit("capability_loaded", map[string]any{"tools": names})
 			}
 		}
+		if hit, cycles, limit := a.editBudgetExhausted(); hit {
+			a.Trace.Emit("edit_budget_stop", map[string]any{"cycles": cycles, "limit": limit})
+			if strings.TrimSpace(a.StopCheck) != "" {
+				done, retry, err := a.finishStopGate(ctx)
+				if err != nil {
+					return err
+				}
+				if done {
+					return nil
+				}
+				if retry {
+					continue
+				}
+				return nil
+			}
+			return &EditBudgetError{Cycles: cycles, Limit: limit}
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -489,8 +554,9 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 		a.rememberVisualTurn(res.ToolCalls, results)
 	}
 	// The step limit is not a failure: the model got its last word in
-	// without tools, so the turn ends normally.
-	return nil
+	// without tools, so the turn ends normally. The stop gate still gets its
+	// one chance to report a failing check.
+	return a.finishStepLimitStopGate(ctx)
 }
 
 func appendUniqueTools(existing []tools.Tool, extra []tools.Tool) []tools.Tool {
@@ -645,7 +711,13 @@ func (a *Agent) callTool(ctx context.Context, tc llm.ToolCall, blocked bool) too
 				tc.Name, maxRepeatedToolCall+1),
 		}
 	}
+	if msg := a.postPassBlocked(tc); msg != "" {
+		return toolResult{content: msg}
+	}
 	if msg := a.budgetBlocked(tc); msg != "" {
+		return toolResult{content: msg}
+	}
+	if msg := a.editBudgetBlocked(tc); msg != "" {
 		return toolResult{content: msg}
 	}
 	if msg := a.verificationBlocked(tc); msg != "" {
@@ -982,6 +1054,7 @@ func (a *Agent) drainSteer() {
 		if err := a.Sess.Append(llm.Message{Role: "user", Content: m}); err != nil {
 			continue
 		}
+		a.acceptRequirementFailure(m)
 		a.Trace.Emit("steer", map[string]any{"chars": len(m)})
 	}
 }

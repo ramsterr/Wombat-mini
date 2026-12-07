@@ -22,6 +22,10 @@ func cmdRun(args []string) error {
 	quiet := fs.Bool("quiet", false, "only print assistant text")
 	profile := fs.String("profile", "", "tool profile: auto, solo, minimal, coding, web, semantic, git, verify, media, orchestrator, full")
 	research := fs.String("research", "", "research mode: auto, off, quick, standard, deep")
+	stopCheck := fs.String("stop-check", "", "run this exact command once when the model stops; visual tasks use it as the final gate")
+	stopFollowups := fs.Int("stop-followups", -1, "automatic fixes after a failed stop check (default 2, max 5)")
+	stopTimeout := fs.Int("stop-timeout", 0, "stop check timeout in seconds (default 300)")
+	maxEditCycles := fs.Int("max-edit-cycles", -2, "cap deliverable/generator edits (default 3 with a stop check; -1 disables)")
 	var images, files, videos, audios stringList
 	fs.Var(&images, "image", "attach an image (repeatable)")
 	fs.Var(&images, "i", "attach an image (repeatable)")
@@ -83,6 +87,8 @@ func cmdRun(args []string) error {
 	ag, err := buildAgent(cfg, runOpts{
 		model: *model, provider: *prov, profile: *profile, research: *research, task: task,
 		yolo: *yolo, quiet: *quiet, agents: splitAgentFlags(agentFlags),
+		stopCheck: *stopCheck, stopFollowups: *stopFollowups, stopTimeout: *stopTimeout,
+		maxEditCycles: *maxEditCycles,
 	}, sess, p)
 	if err != nil {
 		return err

@@ -37,6 +37,12 @@ type runOpts struct {
 	agents []string
 	yolo   bool
 	quiet  bool
+	// stopCheck, stopFollowups, stopTimeout, and maxEditCycles override the
+	// visual guard for one run. Negative follow-up or edit values mean unset.
+	stopCheck     string
+	stopFollowups int
+	stopTimeout   int
+	maxEditCycles int
 
 	// mode overrides the configured mode for this session when modeSet is
 	// true (the /mode command).
@@ -188,6 +194,30 @@ func buildAgent(cfg *config.Config, opts runOpts, sess *session.Session, p *Prom
 		sess.Meta.Agents = selectedAgents
 		_ = sess.Flush()
 	}
+	stopCheck := cfg.StopCheck
+	if opts.stopCheck != "" {
+		stopCheck = opts.stopCheck
+	}
+	stopFollowups := cfg.StopFollowups
+	if opts.stopFollowups >= 0 {
+		stopFollowups = opts.stopFollowups
+	}
+	if stopFollowups > 5 {
+		stopFollowups = 5
+	}
+	stopTimeout := cfg.StopTimeoutSeconds
+	if opts.stopTimeout > 0 {
+		stopTimeout = opts.stopTimeout
+	}
+	maxEditCycles := cfg.MaxEditCycles
+	if opts.maxEditCycles >= -1 {
+		maxEditCycles = opts.maxEditCycles
+	}
+	// A visual gate without a budget still needs loop control: a generation
+	// plus two layout fixes is the default when a check is declared.
+	if maxEditCycles == 0 && stopCheck != "" {
+		maxEditCycles = 3
+	}
 	ag := &agent.Agent{
 		Provider:             prov,
 		Model:                model,
@@ -208,6 +238,10 @@ func buildAgent(cfg *config.Config, opts runOpts, sess *session.Session, p *Prom
 		MaxVerifyCalls:       cfg.MaxVerifyCalls,
 		MaxInspectCalls:      cfg.MaxInspectCalls,
 		MaxToolCalls:         cfg.MaxToolCalls,
+		StopCheck:            stopCheck,
+		StopFollowups:        stopFollowups,
+		StopTimeout:          time.Duration(stopTimeout) * time.Second,
+		MaxEditCycles:        maxEditCycles,
 		ContextWindow:        tokens.WindowFor(providerName, model),
 		NumCtx:               pc.NumCtx,
 		MaxTokens:            tokens.OpenCodeOutputLimitFor(providerName, model),
@@ -221,6 +255,7 @@ func buildAgent(cfg *config.Config, opts runOpts, sess *session.Session, p *Prom
 	}
 	if tr, err := trace.Open(strings.TrimSuffix(sess.Path(), ".jsonl") + ".events.jsonl"); err == nil {
 		ag.Trace = tr
+		ag.TracePath = strings.TrimSuffix(sess.Path(), ".jsonl") + ".events.jsonl"
 		if cp, ok := env.Checkpoint.(*checkpoint.Manager); ok {
 			if reason := cp.DisabledReason(); reason != "" {
 				tr.Emit("checkpoint_disabled", map[string]any{"reason": reason})

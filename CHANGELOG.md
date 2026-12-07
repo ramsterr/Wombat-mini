@@ -17,6 +17,16 @@ All notable changes to Wombat are recorded here. The format follows
   disjoint exact replacements matched against the original file. Several
   changes cost one model call instead of several. Single
   `old_string`/`new_string` edits keep the existing fuzzy matching.
+- **Opt-in visual stop gate.** `--stop-check` / `stop_check` runs the exact
+  visual check once when the model stops, through the bash policy. A pass
+  ends the run; a failure injects the exact output tail, allows one fix, and
+  re-runs, capped at two follow-ups. A missing or timed-out check fails
+  immediately. With a check, `max_edit_cycles` defaults to 3 and counts
+  deliverable/generator mutations so layout polish cannot loop. After a pass,
+  edits and inspections are denied until `[requirement failed: ...]`.
+  Exhausting the edit budget stops the run immediately and runs the check; a
+  real failure reopens the budget for the fix, still bounded by the follow-up
+  cap.
 
 ### Changed
 

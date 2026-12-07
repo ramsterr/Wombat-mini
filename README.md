@@ -583,6 +583,29 @@ wombat run --profile solo "fix the failing test"
 wombat config set tool_profile solo
 ```
 
+For visual work, add the exact check that decides the artifact is done:
+
+```sh
+wombat run --profile solo \
+  --stop-check "python3 check.py" \
+  --stop-followups 2 --stop-timeout 300 \
+  --max-edit-cycles 3 "build the infographic"
+```
+
+The check runs once through the bash policy when the model stops. A pass ends
+the run. A failure injects the exact output tail, allows one fix, and re-runs;
+after two follow-ups the run returns a structured verification error with the
+command, tail, and trace path. A missing, non-executable, or timed-out check
+fails immediately instead of looping.
+
+With a stop check, `max_edit_cycles` defaults to 3 and counts mutations of the
+deliverable and its generator, not reads. After the gate passes, edits to the
+deliverable and artifact inspections are denied until a message names a real
+failure with `[requirement failed: ...]`.
+When the edit budget is exhausted the run stops immediately and the check
+runs; a real check failure reopens the budget for the fix, still bounded by
+the follow-up cap. This is the visual equivalent of a stop hook's hard gate.
+
 Use it for short, well-scoped work where you want economy close to a minimal
 harness. Use `minimal` or a richer profile when you need planning, delegation,
 verification, or the visual review gate.
